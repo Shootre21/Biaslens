@@ -48,11 +48,16 @@ function initPrisma(): PrismaClient | null {
     console.log('[Database] DATABASE_URL:', process.env.DATABASE_URL);
     
     _prisma = new PrismaClient({
-      log: [
-        { level: 'query', emit: 'stdout' },
-        { level: 'error', emit: 'stdout' },
-        { level: 'warn', emit: 'stdout' },
-      ],
+      log: process.env.NODE_ENV === 'production'
+        ? [
+            { level: 'error', emit: 'stdout' },
+            { level: 'warn', emit: 'stdout' },
+          ]
+        : [
+            { level: 'query', emit: 'stdout' },
+            { level: 'error', emit: 'stdout' },
+            { level: 'warn', emit: 'stdout' },
+          ],
       errorFormat: 'pretty',
     })
     

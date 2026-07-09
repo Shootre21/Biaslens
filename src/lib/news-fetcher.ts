@@ -18,23 +18,26 @@ const RSS_FEEDS = {
   left: [
     { url: 'https://rss.nytimes.com/services/xml/rss/nyt/Politics.xml', source: 'New York Times', domain: 'nytimes.com' },
     { url: 'https://feeds.washingtonpost.com/rss/politics', source: 'Washington Post', domain: 'washingtonpost.com' },
-    { url: 'https://www.huffpost.com/syndication/politics/index.xml', source: 'HuffPost', domain: 'huffpost.com' },
-    { url: 'https://www.msnbc.com/feeds/rss/latest', source: 'MSNBC', domain: 'msnbc.com' },
+    { url: 'https://chaski.huffpost.com/us/auto/vertical/politics', source: 'HuffPost', domain: 'huffpost.com' },
+    // MSNBC killed its RSS feeds after the MS NOW rebrand; CNN fills the slot
+    { url: 'http://rss.cnn.com/rss/cnn_allpolitics.rss', source: 'CNN', domain: 'cnn.com' },
     { url: 'https://www.vox.com/rss/politics/index.xml', source: 'Vox', domain: 'vox.com' },
   ],
   center: [
     { url: 'https://feeds.npr.org/1004/rss.xml', source: 'NPR', domain: 'npr.org' },
-    { url: 'https://apnews.com/rss', source: 'Associated Press', domain: 'apnews.com' },
-    { url: 'https://www.reuters.com/rssFeed/worldNews', source: 'Reuters', domain: 'reuters.com' },
-    { url: 'https://www.politico.com/rss/politics.xml', source: 'Politico', domain: 'politico.com' },
+    // AP and Reuters discontinued their public RSS feeds; The Hill and BBC fill the center slots
+    { url: 'https://thehill.com/homenews/feed/', source: 'The Hill', domain: 'thehill.com' },
+    { url: 'https://feeds.bbci.co.uk/news/world/rss.xml', source: 'BBC', domain: 'bbc.com' },
+    { url: 'https://rss.politico.com/politics-news.xml', source: 'Politico', domain: 'politico.com' },
     { url: 'https://api.axios.com/feed/', source: 'Axios', domain: 'axios.com' },
   ],
   right: [
     { url: 'https://feeds.foxnews.com/foxnews/politics', source: 'Fox News', domain: 'foxnews.com' },
-    { url: 'https://www.dailywire.com/rss', source: 'Daily Wire', domain: 'dailywire.com' },
-    { url: 'https://www.nationalreview.com/politics-political-news/feed/', source: 'National Review', domain: 'nationalreview.com' },
-    { url: 'https://feeds.washingtontimes.com/rss/headlines/news/politics', source: 'Washington Times', domain: 'washingtontimes.com' },
-    { url: 'https://townhall.com/xml/rss/', source: 'Townhall', domain: 'townhall.com' },
+    { url: 'https://www.dailywire.com/feeds/rss.xml', source: 'Daily Wire', domain: 'dailywire.com' },
+    { url: 'https://www.nationalreview.com/feed/', source: 'National Review', domain: 'nationalreview.com' },
+    { url: 'https://www.washingtontimes.com/rss/headlines/news/politics/', source: 'Washington Times', domain: 'washingtontimes.com' },
+    // Townhall's RSS endpoint no longer exists; The Blaze fills the slot
+    { url: 'https://www.theblaze.com/feeds/feed.rss', source: 'The Blaze', domain: 'theblaze.com' },
   ],
 };
 
@@ -97,50 +100,81 @@ function decodeHTMLEntities(text: string): string {
 }
 
 /**
- * Parse RSS XML feed
+ * Strip an optional CDATA wrapper from an element's text content
+ */
+function stripCDATA(text: string): string {
+  const match = text.match(/^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/);
+  return (match ? match[1] : text).trim();
+}
+
+/**
+ * Parse RSS 2.0 (<item>) and Atom (<entry>) XML feeds
  */
 function parseRSS(xml: string, feedInfo: { source: string; domain: string }): RawArticle[] {
   const articles: RawArticle[] = [];
-  
+
+  const pushArticle = (title: string, url: string, pubDate: Date, description: string) => {
+    title = decodeHTMLEntities(title);
+    description = decodeHTMLEntities(description);
+    if (title && url) {
+      articles.push({
+        title: title.replace(/<[^>]*>/g, ''), // Strip HTML tags
+        url,
+        source: feedInfo.source,
+        domain: feedInfo.domain,
+        publishedAt: isNaN(pubDate.getTime()) ? new Date() : pubDate,
+        description: description.replace(/<[^>]*>/g, ''),
+      });
+    }
+  };
+
   try {
-    // Simple XML parsing without external dependencies
+    // Simple XML parsing without external dependencies.
+    // [\s\S]*? (not .*?) so values spanning multiple lines still match.
     const itemRegex = /<item[^>]*>([\s\S]*?)<\/item>/gi;
     let match;
-    
+
     while ((match = itemRegex.exec(xml)) !== null) {
       const item = match[1];
-      
-      const titleMatch = item.match(/<title[^>]*><!\[CDATA\[(.*?)\]\]><\/title>|<title[^>]*>(.*?)<\/title>/i);
-      const linkMatch = item.match(/<link[^>]*>(.*?)<\/link>/i);
-      const pubDateMatch = item.match(/<pubDate[^>]*>(.*?)<\/pubDate>/i);
-      const descMatch = item.match(/<description[^>]*><!\[CDATA\[(.*?)\]\]><\/description>|<description[^>]*>(.*?)<\/description>/i);
-      
-      // Get title and decode HTML entities
-      let title = titleMatch ? (titleMatch[1] || titleMatch[2] || '').trim() : '';
-      title = decodeHTMLEntities(title);
-      
-      const url = linkMatch ? linkMatch[1].trim() : '';
-      const pubDate = pubDateMatch ? new Date(pubDateMatch[1]) : new Date();
-      
-      // Get description and decode HTML entities
-      let description = descMatch ? (descMatch[1] || descMatch[2] || '').trim() : '';
-      description = decodeHTMLEntities(description);
-      
-      if (title && url) {
-        articles.push({
-          title: title.replace(/<[^>]*>/g, ''), // Strip HTML tags
-          url,
-          source: feedInfo.source,
-          domain: feedInfo.domain,
-          publishedAt: pubDate,
-          description: description.replace(/<[^>]*>/g, ''),
-        });
+
+      const titleMatch = item.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const linkMatch = item.match(/<link[^>]*>([\s\S]*?)<\/link>/i);
+      const pubDateMatch = item.match(/<pubDate[^>]*>([\s\S]*?)<\/pubDate>/i);
+      const descMatch = item.match(/<description[^>]*>([\s\S]*?)<\/description>/i);
+
+      const title = titleMatch ? stripCDATA(titleMatch[1]) : '';
+      const url = linkMatch ? stripCDATA(linkMatch[1]) : '';
+      const pubDate = pubDateMatch ? new Date(stripCDATA(pubDateMatch[1])) : new Date();
+      const description = descMatch ? stripCDATA(descMatch[1]) : '';
+
+      pushArticle(title, url, pubDate, description);
+    }
+
+    // Atom fallback (e.g. Vox) — links live in <link href="..."/> attributes
+    if (articles.length === 0) {
+      const entryRegex = /<entry[^>]*>([\s\S]*?)<\/entry>/gi;
+
+      while ((match = entryRegex.exec(xml)) !== null) {
+        const entry = match[1];
+
+        const titleMatch = entry.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+        const linkMatch = entry.match(/<link[^>]*rel=["']alternate["'][^>]*href=["']([^"']+)["']/i)
+          || entry.match(/<link[^>]*href=["']([^"']+)["']/i);
+        const dateMatch = entry.match(/<(?:published|updated)[^>]*>([\s\S]*?)<\/(?:published|updated)>/i);
+        const summaryMatch = entry.match(/<summary[^>]*>([\s\S]*?)<\/summary>/i);
+
+        const title = titleMatch ? stripCDATA(titleMatch[1]) : '';
+        const url = linkMatch ? linkMatch[1].trim() : '';
+        const pubDate = dateMatch ? new Date(stripCDATA(dateMatch[1])) : new Date();
+        const description = summaryMatch ? stripCDATA(summaryMatch[1]) : '';
+
+        pushArticle(title, url, pubDate, description);
       }
     }
   } catch (error) {
     console.error(`Error parsing RSS for ${feedInfo.source}:`, error);
   }
-  
+
   return articles;
 }
 
@@ -150,7 +184,7 @@ function parseRSS(xml: string, feedInfo: { source: string; domain: string }): Ra
 async function fetchRSSFeed(feedInfo: { url: string; source: string; domain: string }): Promise<RawArticle[]> {
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 second timeout
+    const timeoutId = setTimeout(() => controller.abort(), 20000); // 20s: WaPo's feed regularly takes ~10s to respond
     
     const response = await fetch(feedInfo.url, {
       signal: controller.signal,
@@ -176,6 +210,25 @@ async function fetchRSSFeed(feedInfo: { url: string; source: string; domain: str
 }
 
 /**
+ * Interleave feed results round-robin (first item of each outlet, then second, ...)
+ * so every outlet is represented instead of the first feed filling every slot
+ */
+function interleaveFeeds(feedResults: RawArticle[][], limit: number): RawArticle[] {
+  const out: RawArticle[] = [];
+  for (let i = 0; out.length < limit; i++) {
+    let added = false;
+    for (const feed of feedResults) {
+      if (i < feed.length && out.length < limit) {
+        out.push(feed[i]);
+        added = true;
+      }
+    }
+    if (!added) break;
+  }
+  return out;
+}
+
+/**
  * Fetch headlines from all RSS feeds
  */
 export async function fetchHeadlinesFromRSS(): Promise<FetchedHeadlines> {
@@ -187,10 +240,10 @@ export async function fetchHeadlinesFromRSS(): Promise<FetchedHeadlines> {
     // Fetch right-leaning sources
     Promise.all(RSS_FEEDS.right.map(fetchRSSFeed)),
   ]);
-  
-  const left = results[0].flat().slice(0, 10);
-  const center = results[1].flat().slice(0, 10);
-  const right = results[2].flat().slice(0, 10);
+
+  const left = interleaveFeeds(results[0], 10);
+  const center = interleaveFeeds(results[1], 10);
+  const right = interleaveFeeds(results[2], 10);
   
   return {
     left,

@@ -1,0 +1,15 @@
+services:
+  biaslens:
+    build: .
+    image: biaslens:latest
+    container_name: biaslens
+    ports:
+      - "3000:3000"
+    volumes:
+      # Named volume so articles persist across container rebuilds.
+      # On first use Docker seeds it from the schema-initialized db baked into the image.
+      - biaslens-db:/app/db
+    restart: unless-stopped
+
+volumes:
+  biaslens-db:
